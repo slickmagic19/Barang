@@ -405,3 +405,55 @@ export function groupBucket(parts: readonly ChatPart[] | null | undefined): Step
   for (const p of parts ?? []) seen.add(bucketOf(p));
   return order.find((b) => seen.has(b)) ?? 'other';
 }
+
+// ---- sticky prompt + stream scrolling ------------------------------------
+
+export type ScrollMode = 'bottom' | 'keep' | 'restore';
+
+/** Index of the question whose summary bar is pinned (Qoder): the last user row
+ *  whose top has scrolled above the scrollport by more than `margin` px.
+ *  -1 when no prompt is out of view, and also while a prompt sits at/just
+ *  under the top edge — that card is on screen, so a summary of the previous
+ *  question would be stale and a summary of this one would repeat it. Pure:
+ *  same tops + scrollTop always pick the same row, so the bar cannot flicker. */
+export function pickPinnedQuestion(
+  rows: readonly { top: number }[], scrollTop: number, margin = 4, nearTop = 40,
+): number {
+  let active = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const top = rows[i].top;
+    if (top < scrollTop - margin) active = i;
+    else if (top < scrollTop + nearTop) return -1;
+    else break; // rows are ordered top-down
+  }
+  return active;
+}
+
+/** What to do with the transcript scroll after a full rebuild (innerHTML reset
+ *  scrollTop). Cursor-like: never yank a reader who scrolled up mid-stream.
+ *  - keep:    "Show more" prepended above — hold the reading position steady.
+ *  - bottom:  first paint of a session, or the reader was already at the tail.
+ *  - restore: reader scrolled up while the agent streams — put them back where
+ *             they were instead of forcing the latest message. */
+export function nextScrollMode(input: {
+  atBottom: boolean; sessionSwitched: boolean; keepScroll: boolean;
+}): ScrollMode {
+  if (input.keepScroll) return 'keep';
+  if (input.sessionSwitched || input.atBottom) return 'bottom';
+  return 'restore';
+}
+
+/** Stable identity for a "N Files Changed" card. Keyed by the first path only
+ *  (not the file count) so the card does not replay its enter animation every
+ *  time another edit lands during the same run. */
+export function fileCardKey(infos: readonly FileOpInfo[] | null | undefined): string {
+  return `files:${infos?.[0]?.path ?? ''}`;
+}
+
+/** Stable identity for a "Worked on N actions" line. Keyed by the run's first
+ *  step id (not the running total) so it animates once per run, not on every
+ *  action the agent completes. */
+export function workedKey(plan: TurnActionPlan | null | undefined): string {
+  const first = plan?.groups[0]?.[0] as Record<string, unknown> | undefined;
+  return `worked:${String(first?.callID ?? first?.id ?? first?.messageID ?? '')}`;
+}

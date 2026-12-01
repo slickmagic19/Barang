@@ -20,7 +20,7 @@ import { el, md, timeAgo, debounce, roundTripChange, parseUnifiedPatch, applyHun
 import {
   groupParts, messagePlainText, shouldAnimate, isStepMarker, toolLabel, stepDetail,
   activityLabel, groupBucket, fileOpInfo, fileOpsFor, fileOpsTotals, planTurnFiles,
-  planTurnActions, FILE_BATCH_MIN, WORKED_ON_MIN, bucketOf,
+  planTurnActions, nextScrollMode, pickPinnedQuestion, fileCardKey, workedKey, FILE_BATCH_MIN, WORKED_ON_MIN, bucketOf,
   type ChatPart, type FileOpInfo, type StepBucket, type TurnActionPlan,
 } from '../lib/chatLayout';
 import { iconEl, type IconName } from './icons';
@@ -398,7 +398,7 @@ function fileOpsBlock(parts: ChatPart[], collapsed: Set<string>): HTMLElement {
     return holder;
   }
   const totals = fileOpsTotals(infos);
-  const key = `${infos.length}:${infos[0]?.path ?? ''}`;
+  const key = fileCardKey(infos);
   const card = el('div', { class: `file-changes${collapsed.has(key) ? ' is-collapsed' : ''}` });
   const head = el('div', { class: 'file-changes-head' });
   const glyph = el('span', { class: 'file-changes-icon' });
@@ -426,7 +426,7 @@ function fileOpsBlock(parts: ChatPart[], collapsed: Set<string>): HTMLElement {
   more.onclick = toggle;
   head.onclick = toggle;
   card.append(head, wrap, more);
-  markNewRow(card, `files:${key}`);
+  markNewRow(card, key);
   holder.append(card);
   return holder;
 }
@@ -457,7 +457,7 @@ function workedBlock(plan: TurnActionPlan, openKeys?: Set<string>): HTMLElement 
   for (const group of plan.groups) body.append(...stepsBlock(group, openKeys).childNodes);
   det.append(body);
   applyOpenState(det, sum, openKeys);
-  markNewRow(det, `worked:${plan.total}`);
+  markNewRow(det, workedKey(plan));
   return det;
 }
 
@@ -966,6 +966,60 @@ let seenSteps = new Set<string>();
 let suppressAnim = false; // true for the first paint of a session switch
 // "N Files Changed" cards the reader collapsed (survives stream repaints).
 let collapsedFileCards = new Set<string>();
+// Qoder-style pinned question: once the prompt that owns the answer on screen
+// has scrolled out of view, a compact summary bar floats at the top of the
+// transcript. Rows never stick — the answer keeps the whole scrollport — and
+// clicking the bar jumps back to the question itself.
+let pinBar: HTMLButtonElement | null = null;
+let pinBarText: HTMLElement | null = null;
+let pinnedQuestionId: string | null = null;
+// Question flashed after a jump. Survives the stream repaints that recreate
+// the row, so the highlight is not wiped mid-animation.
+let jumpTargetId = '';
+let jumpTargetUntil = 0;
+const JUMP_FLASH_MS = 1500;
+
+/** Pin exactly one question summary: the last user prompt whose top has
+ *  scrolled above the scrollport. Live offsetTop reads are safe here because
+ *  no row is ever sticky, so pinning never changes the layout it measures. */
+function syncChatPin(list: HTMLElement) {
+  const bar = pinBar;
+  if (!bar) return;
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('.msg.is-user'));
+  const active = rows.length ? pickPinnedQuestion(rows.map((r) => ({ top: r.offsetTop })), list.scrollTop) : -1;
+  // Nothing to pin on a short transcript: the prompt is always on screen.
+  const on = active >= 0 && list.scrollHeight - list.clientHeight > 48;
+  if (on) {
+    const row = rows[active];
+    const qid = row.dataset.qid ?? '';
+    if (qid !== pinnedQuestionId && pinBarText) {
+      pinnedQuestionId = qid;
+      pinBarText.textContent = row.dataset.qtext ?? '';
+    }
+  }
+  bar.classList.toggle('is-on', on);
+  bar.tabIndex = on ? 0 : -1;
+}
+
+/** Scroll back to the question the summary stands for, then flash it so the
+ *  reader sees where they landed (Qoder's jump-to-question). */
+function jumpToQuestion(list: HTMLElement, id: string) {
+  const row = Array.from(list.querySelectorAll<HTMLElement>('.msg.is-user'))
+    .find((r) => r.dataset.qid === id);
+  if (!row) return;
+  jumpTargetId = id;
+  jumpTargetUntil = Date.now() + JUMP_FLASH_MS;
+  row.classList.add('is-jump-target');
+  // Land the question card just under the top edge: it is fully readable
+  // there and the summary bar hides itself (the card is the summary now).
+  list.scrollTo({ top: Math.max(0, row.offsetTop - 8), behavior: 'smooth' });
+  window.setTimeout(() => {
+    if (jumpTargetId !== id) return;
+    jumpTargetId = '';
+    row.classList.remove('is-jump-target');
+    list.querySelector('.msg.is-jump-target')?.classList.remove('is-jump-target');
+  }, JUMP_FLASH_MS);
+}
 
 /** Loading skeleton that mirrors the transcript's rhythm: agent block,
  *  user bubble, agent block — avatar + bars instead of a blank card. */
@@ -1073,6 +1127,7 @@ function renderMessages(list: HTMLElement, hooks: ChatHooks) {
     msgSeenKeys = new Set();
     memoryBadgeSeen = new Set();
     collapsedFileCards = new Set();
+    jumpTargetId = '';
   }
   const nextSeen = new Set<string>();
   const nextBadgeSeen = new Set<string>();
@@ -1112,6 +1167,17 @@ function renderMessages(list: HTMLElement, hooks: ChatHooks) {
     // Body: prose on the surface, activity folded into rows, edits as file
     // cards, media inline (Qoder's turn layout — no per-turn header).
     const body = el('div', { class: `msg-body${isUser ? ' is-bubble' : ''}` });
+    // Qoder-style pinned question: every user row carries the id + a one-line
+    // plain-text prompt, which the pinned summary bar renders when the row
+    // scrolls out of view. A row that a jump just landed on stays flashed.
+    if (isUser) {
+      const qid = String(m.info?.id ?? '');
+      const plain = messagePlainText(parts as ChatPart[]).replace(/\s+/g, ' ').trim();
+      wrap.dataset.qid = qid;
+      // Attachment-only prompts carry no prose — the bar still needs a label.
+      wrap.dataset.qtext = truncateText(plain || 'Your question', 400).text;
+      if (qid && qid === jumpTargetId && Date.now() < jumpTargetUntil) wrap.classList.add('is-jump-target');
+    }
     for (const g of groupParts(parts as ChatPart[])) {
       if (g.kind === 'steps') {
         // Long turns fold every step into one "Worked on N actions" line.
@@ -1280,14 +1346,23 @@ function renderMessages(list: HTMLElement, hooks: ChatHooks) {
     if (!shownRunErrors.has(text)) appendErrorRow(text);
   }
   if (error && !shownRunErrors.has(error)) appendErrorRow(error);
-  if (chatKeepScroll) {
-    // "Show more" prepends above: hold the reading position steady.
-    list.scrollTop = list.scrollHeight - prevHeight + prevTop;
-    chatKeepScroll = false;
-  } else if (atBottom || visible.length <= CHAT_WINDOW) {
-    list.scrollTop = list.scrollHeight;
+  // Never yank a reader who scrolled up mid-stream (Cursor-like): only follow
+  // the tail when they were already there, or on the first paint of a session.
+  const mode = nextScrollMode({ atBottom, sessionSwitched, keepScroll: chatKeepScroll });
+  switch (mode) {
+    case 'keep':
+      // "Show more" prepended above: hold the reading position steady.
+      list.scrollTop = list.scrollHeight - prevHeight + prevTop;
+      chatKeepScroll = false;
+      break;
+    case 'bottom':
+      list.scrollTop = list.scrollHeight;
+      break;
+    case 'restore':
+      // The rebuild reset scrollTop; put the reader back where they were.
+      list.scrollTop = prevTop;
+      break;
   }
-  // else: user scrolled up mid-stream — leave them there (no more yanking).
 }
 
 export function initChat(panel: HTMLElement, hooks: ChatHooks) {
@@ -1329,7 +1404,24 @@ export function initChat(panel: HTMLElement, hooks: ChatHooks) {
   const btnBottom = el('button', { class: 'scroll-bottom is-off', title: 'Scroll to latest' }) as HTMLButtonElement;
   btnBottom.append(iconEl('arrowDown', 16));
   btnBottom.onclick = () => list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
-  chatScroll.append(list, btnBottom);
+  // The pinned question summary: a compact bar over the top of the transcript
+  // that jumps back to the prompt once that prompt has scrolled out of view.
+  const pinBarEl = el('button', {
+    class: 'chat-pinbar', type: 'button', title: 'Jump to the question',
+    'aria-label': 'Jump to the question', tabindex: '-1',
+  }) as HTMLButtonElement;
+  const pinGlyph = iconEl('user', 12);
+  pinGlyph.classList.add('pinbar-glyph');
+  const pinText = el('span', { class: 'pinbar-text' });
+  const pinJump = iconEl('arrowDown', 13);
+  pinJump.classList.add('pinbar-jump');
+  pinBarEl.append(pinGlyph, pinText, pinJump);
+  pinBarEl.onclick = () => {
+    if (pinnedQuestionId) jumpToQuestion(list, pinnedQuestionId);
+  };
+  pinBar = pinBarEl;
+  pinBarText = pinText;
+  chatScroll.append(list, pinBarEl, btnBottom);
   const syncScrollBtn = () => {
     const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
     btnBottom.classList.toggle('is-off', gap < 80);
@@ -1340,6 +1432,7 @@ export function initChat(panel: HTMLElement, hooks: ChatHooks) {
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
       syncScrollBtn();
+      syncChatPin(list);
     });
   }, { passive: true });
   const errBox = el('div', { class: 'chat-err hidden' });
@@ -2845,6 +2938,9 @@ function appendWriteStat(stat: HTMLElement, ws: WriteStat | undefined) {
     // First boot: the skeleton chatbox stands in for the live composer.
     composerSkel.classList.toggle('hidden', sessionsBooted);
     composer.classList.toggle('hidden', !sessionsBooted);
+    // Last: the rows above/below the list settle the list height the pin
+    // decision depends on (busy row, todos, changes, composer).
+    syncChatPin(list);
   };
   const paintDebounced = debounce(paint, 120);
   requestChatPaint = paint;

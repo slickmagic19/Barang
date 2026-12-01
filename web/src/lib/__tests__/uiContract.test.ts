@@ -163,6 +163,32 @@ describe('agent transcript (Qoder 1:1)', () => {
     expect(css).not.toContain('.msg-head');
   });
 
+  it('pins the current question as a compact summary bar (Qoder-style)', () => {
+    // Rows never stick: a sticky prompt would eat the answer's scrollport.
+    expect(css).not.toContain('.msg.is-user.is-pinned');
+    expect(decl('.chat-scroll', 'overflow')).toEqual(['hidden']);
+    // The bar is an overlay at the top of the transcript, hidden by default.
+    expect(decl('.chat-pinbar', 'position')).toEqual(['absolute']);
+    expect(decl('.chat-pinbar', 'top')).toEqual(['0']);
+    expect(decl('.chat-pinbar', 'opacity')).toEqual(['0']);
+    expect(decl('.chat-pinbar', 'pointer-events')).toEqual(['none']);
+    expect(decl('.chat-pinbar.is-on', 'pointer-events')).toEqual(['auto']);
+    // Hidden = out of the a11y tree and out of the tab order, not just faded.
+    expect(decl('.chat-pinbar', 'visibility')).toEqual(['hidden']);
+    expect(decl('.chat-pinbar.is-on', 'visibility')).toEqual(['visible']);
+    // One-line summary, ellipsized.
+    expect(decl('.pinbar-text', 'white-space')).toEqual(['nowrap']);
+    expect(decl('.pinbar-text', 'text-overflow')).toEqual(['ellipsis']);
+    expect(decl('.pinbar-jump', 'transform')).toEqual(['rotate(180deg)']);
+    // Brand presence without a heavy accent border.
+    expect(bodies('.chat-pinbar').join(' ')).toContain('var(--brand');
+    expect(bodies('.pinbar-glyph').join(' ')).toContain('var(--brand');
+    expect(decl('.chat-pinbar', 'border-left')).toEqual([]);
+    // Landing flash after the jump-to-question.
+    expect(decl('.msg.is-user.is-jump-target .msg-body.is-bubble', 'animation').join(' ')).toContain('jumpFlash');
+    expect(css).toContain('@keyframes jumpFlash');
+  });
+
   it('draws activity as flat muted rows, not cards', () => {
     expect(decl('.tool-row.step-row, .tool-row.step-block', 'border')).toEqual(['0']);
     expect(decl('.tool-row.step-row, .tool-row.step-block', 'background')).toEqual(['transparent']);
@@ -449,5 +475,19 @@ describe('chat transcript spacing', () => {
 
   it('reserves no space for a closed "Worked on" body', () => {
     expect(decl('.worked-block:not([open]) > .worked-body', 'display')).toEqual(['none']);
+  });
+
+  it('insets the transcript like Qoder and keeps the turn rhythm in one place', () => {
+    // Gutters match the composer/sections (14px). The right side reserves the
+    // slim scrollbar's track so the content box stays symmetric either way.
+    expect(decl('.chat-list', 'padding')).toEqual(['16px 6px 26px 14px']);
+    expect(decl('.chat-list', 'scrollbar-gutter')).toEqual(['stable']);
+    expect(decl('.chat-list', 'gap')).toEqual(['24px']);
+    // Turns are spaced by the list gap only — no per-row margin to double up.
+    expect(decl('.msg', 'margin-top')).toEqual([]);
+    // A merged assistant run collapses to a paragraph gap (24 - 16 = 8px).
+    expect(decl('.msg.is-cont', 'margin-top')).toEqual(['-16px']);
+    // The pinned summary's text lines up with the same gutter.
+    expect(decl('.chat-pinbar', 'padding')).toEqual(['0 14px']);
   });
 });

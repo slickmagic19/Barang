@@ -3,6 +3,7 @@ import {
   activityLabel, bucketOf, changeStats, countSteps, dedupeFileOps, diffStats, fileOpInfo,
   fileOpsFor, fileOpsTotals, groupBucket, groupParts, isStepMarker, messagePlainText, partKind,
   planTurnActions, planTurnFiles, shouldAnimate, stepDetail, tailPath, toolLabel, toolNameOf, WORKED_ON_MIN,
+  nextScrollMode, pickPinnedQuestion, fileCardKey, workedKey,
 } from '../chatLayout';
 
 describe('partKind', () => {
@@ -301,5 +302,88 @@ describe('stepDetail', () => {
     expect(stepDetail(null)).toBe('');
     expect(stepDetail(undefined)).toBe('');
     expect(stepDetail('plain string')).toBe('plain string');
+  });
+});
+
+describe('pickPinnedQuestion', () => {
+  it('picks the last user row whose top scrolled above the scrollport', () => {
+    const rows = [{ top: 10 }, { top: 200 }, { top: 500 }];
+    expect(pickPinnedQuestion(rows, 0)).toBe(-1);
+    expect(pickPinnedQuestion(rows, 100)).toBe(0);
+    expect(pickPinnedQuestion(rows, 400)).toBe(1);
+    expect(pickPinnedQuestion(rows, 600)).toBe(2);
+  });
+
+  it('shows nothing while a prompt sits at the top edge', () => {
+    const rows = [{ top: 16 }, { top: 400 }, { top: 900 }];
+    // The next prompt is arriving (or already parked) at the top: that card
+    // is on screen, so neither it nor the previous question gets a summary.
+    expect(pickPinnedQuestion(rows, 0)).toBe(-1);
+    expect(pickPinnedQuestion(rows, 20)).toBe(-1);
+    expect(pickPinnedQuestion(rows, 380)).toBe(-1);
+    // Clear of the top edge again: the prompt above the answer is pinned.
+    expect(pickPinnedQuestion(rows, 21)).toBe(0);
+    expect(pickPinnedQuestion(rows, 200)).toBe(0);
+    expect(pickPinnedQuestion(rows, 500)).toBe(1);
+    expect(pickPinnedQuestion(rows, 1200)).toBe(2);
+  });
+
+  it('is stable: identical tops always yield the same active row', () => {
+    const rows = [{ top: 16 }, { top: 400 }, { top: 900 }];
+    expect(pickPinnedQuestion(rows, 420)).toBe(pickPinnedQuestion(rows, 420));
+    expect(pickPinnedQuestion(rows, 420)).toBe(1);
+  });
+
+  it('returns -1 when nothing has scrolled away', () => {
+    expect(pickPinnedQuestion([{ top: 16 }, { top: 30 }], 0)).toBe(-1);
+    expect(pickPinnedQuestion([], 100)).toBe(-1);
+  });
+});
+
+describe('nextScrollMode', () => {
+  it('keeps position when "Show more" prepended above', () => {
+    expect(nextScrollMode({ atBottom: true, sessionSwitched: false, keepScroll: true })).toBe('keep');
+  });
+
+  it('follows the tail on the first paint of a session', () => {
+    expect(nextScrollMode({ atBottom: false, sessionSwitched: true, keepScroll: false })).toBe('bottom');
+  });
+
+  it('follows the tail when the reader was already at the bottom', () => {
+    expect(nextScrollMode({ atBottom: true, sessionSwitched: false, keepScroll: false })).toBe('bottom');
+  });
+
+  it('restores the reader position when they scrolled up mid-stream', () => {
+    expect(nextScrollMode({ atBottom: false, sessionSwitched: false, keepScroll: false })).toBe('restore');
+  });
+});
+
+describe('fileCardKey', () => {
+  it('is stable as more edits land in the same run (no re-animation)', () => {
+    const one = [fileOpInfo({ type: 'tool', tool: 'edit', state: { input: { filePath: 'a.ts' } } })!];
+    const two = [...one, fileOpInfo({ type: 'tool', tool: 'edit', state: { input: { filePath: 'b.ts' } } })!];
+    expect(fileCardKey(one)).toBe('files:a.ts');
+    expect(fileCardKey(two)).toBe(fileCardKey(one));
+  });
+
+  it('handles an empty list', () => {
+    expect(fileCardKey([])).toBe('files:');
+    expect(fileCardKey(null)).toBe('files:');
+  });
+});
+
+describe('workedKey', () => {
+  it('is stable as the running action total grows', () => {
+    const groups = [[{ type: 'tool', tool: 'read', callID: 'call-1' }]];
+    const early = planTurnActions([{ role: 'assistant', parts: groups[0] }])[0];
+    const later = planTurnActions([{ role: 'assistant', parts: groups[0] }])[0];
+    expect(workedKey(early)).toBe('worked:call-1');
+    expect(workedKey(later)).toBe(workedKey(early));
+  });
+
+  it('falls back gracefully without a step id', () => {
+    const plan = planTurnActions([{ role: 'assistant', parts: [{ type: 'tool', tool: 'read' }] }])[0];
+    expect(workedKey(plan)).toBe('worked:');
+    expect(workedKey(null)).toBe('worked:');
   });
 });

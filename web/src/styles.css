@@ -734,10 +734,17 @@ body.agentic .send-row { gap: 8px; margin-top: 6px; }
   background: #e0af6812; border: 1px solid #e0af6852; border-radius: 7px; padding: 7px 9px;
 }
 /* transcript frame (Qoder): the list scrolls, the jump-to-latest pill floats */
-.chat-scroll { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat-scroll { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* Transcript gutters (Qoder): turns never touch the panel edges and line up
+   with the composer / sections (14px). The right side reserves the slim
+   scrollbar's track (stable) so the content box stays symmetric whether or
+   not the conversation overflows. */
 .chat-list {
+  position: relative; /* offsetParent for pinned-question math (row.offsetTop) */
   flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain;
-  padding: 16px 14px 20px; display: flex; flex-direction: column; gap: 20px; min-height: 0;
+  scrollbar-gutter: stable;
+  padding: 16px 6px 26px 14px;
+  display: flex; flex-direction: column; gap: 24px; min-height: 0;
 }
 .scroll-bottom {
   position: absolute; left: 50%; bottom: 10px; z-index: 3;
@@ -792,8 +799,9 @@ body.agentic .send-row { gap: 8px; margin-top: 6px; }
   padding: 1px 7px; margin-left: 6px; white-space: nowrap;
 }
 /* ---- one turn (Qoder transcript) ---------------------------------------
-   No per-turn header: the user turn is a green card, the agent's answer is
-   prose on the surface, and tool activity reads as muted rows + file cards. */
+   No per-turn header: the user turn is the brand-violet card, the agent's
+   answer is prose on the surface, and tool activity reads as muted rows +
+   file cards. */
 .msg { position: relative; display: flex; flex-direction: column; gap: 8px; max-width: 100%; min-width: 0; }
 /* Qoder's under-turn action strip: icon-only, dim until you hover the turn. */
 .msg-actions {
@@ -802,8 +810,9 @@ body.agentic .send-row { gap: 8px; margin-top: 6px; }
 }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
 .msg-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-/* Consecutive assistant messages read as ONE turn (Qoder): paragraphs flow. */
-.msg.is-cont { margin-top: -12px; }
+/* Consecutive assistant messages read as ONE turn (Qoder): paragraphs flow.
+   The list gap (24px) collapses to a paragraph gap between them. */
+.msg.is-cont { margin-top: -16px; }
 /* User turns are a soft brand card (violet), never a foreign accent. */
 .msg.is-user { align-items: stretch; }
 .msg.is-user .msg-body.is-bubble {
@@ -815,6 +824,58 @@ body.agentic .send-row { gap: 8px; margin-top: 6px; }
 /* The bubble card owns the user surface, so its prose stays plain. */
 .msg.is-user .msg-md {
   background: none; border: 0; border-radius: 0; padding: 0; max-width: 100%;
+}
+/* Qoder-style pinned question: once the prompt that owns the answer on the
+   screen has scrolled out of view, a compact summary of it takes the top of
+   the transcript. Rows never stick — the answer keeps the whole scrollport —
+   and clicking the bar jumps back to the question itself, which flashes.
+   Brand presence comes from the violet-tinted surface and the hairline, not
+   from a heavy accent border. */
+.chat-pinbar {
+  position: absolute; top: 0; left: 0; right: 0; height: 36px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, #17141f 0%, #0e0e12 90%);
+  border: 0; border-bottom: 1px solid var(--user-bubble-border); border-radius: 0 0 9px 9px;
+  box-shadow: 0 14px 22px -18px #000000f2, inset 0 1px 0 var(--brand-dim);
+  color: var(--text-dim); text-align: left; cursor: pointer; user-select: none;
+  opacity: 0; transform: translateY(-6px); pointer-events: none; visibility: hidden;
+  transition: opacity .16s ease, transform .18s cubic-bezier(.2, .8, .2, 1),
+    visibility 0s linear .18s, color .12s ease, background .12s ease, border-color .12s ease;
+  z-index: 5;
+}
+/* visibility flips with the fade, so a hidden bar is out of the a11y tree and
+   cannot keep keyboard focus (opacity alone would leave both behind). */
+.chat-pinbar.is-on {
+  opacity: 1; transform: none; pointer-events: auto; visibility: visible;
+  transition: opacity .16s ease, transform .18s cubic-bezier(.2, .8, .2, 1),
+    visibility 0s linear 0s, color .12s ease, background .12s ease, border-color .12s ease;
+}
+/* Focus ring stays inside the bar: the top edge is the scrollport edge. */
+.chat-pinbar:focus-visible { outline-offset: -2px; border-radius: 0 0 9px 9px; }
+.chat-pinbar:hover { color: var(--text); background: linear-gradient(180deg, #1c1728 0%, #121016 90%); border-bottom-color: var(--brand-line); }
+.pinbar-glyph { color: var(--brand-strong); opacity: .85; }
+.pinbar-text {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; font-weight: 500; letter-spacing: -.05px; color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color .12s ease;
+}
+.chat-pinbar:hover .pinbar-text { color: var(--text); }
+/* Trailing "go back" arrow: the down-glyph turned up, so the bar reads as a
+   way back to the question rather than a new control. */
+.pinbar-jump {
+  color: var(--text-dim); opacity: .8; transform: rotate(180deg);
+  transition: color .12s ease, opacity .12s ease;
+}
+.chat-pinbar:hover .pinbar-jump { color: var(--brand-strong); opacity: 1; }
+/* Landing flash after a jump: a soft brand ring that fades out, so the reader
+   sees exactly which prompt they came back to. */
+.msg.is-user.is-jump-target .msg-body.is-bubble { animation: jumpFlash 1.5s ease-out both; }
+@keyframes jumpFlash {
+  0% { box-shadow: 0 0 0 0 #8b7bff00; border-color: var(--brand-strong); }
+  14% { box-shadow: 0 0 0 3px #8b7bff3d; border-color: var(--brand-strong); }
+  100% { box-shadow: 0 0 0 0 #8b7bff00; border-color: var(--user-bubble-border); }
 }
 
 /* ---- activity rows: "Explored 3 files, 5 terminals" --------------------- */
@@ -2286,12 +2347,13 @@ a { color: var(--brand-strong); }
   .tool-row.is-new,
   .file-changes.is-new,
   .memory-badge.is-new,
+  .msg.is-user.is-jump-target .msg-body.is-bubble,
   .stream-caret,
   .skel-ic, .skel-bar, .skel-msg, .skel-avatar, .skel-line, .skel-send,
   .tool-dot.is-run,
   .tool-row > summary.is-running .step-ic::after,
   .tool-row > summary.is-running .tool-name, .spinner, .qstep-dot.now { animation: none !important; }
-  .scroll-bottom, .msg-actions, .msg-action, .md-copy, .composer-box,
+  .scroll-bottom, .chat-pinbar, .pinbar-text, .pinbar-jump, .msg-actions, .msg-action, .md-copy, .composer-box,
   .send-row .btn-primary, .tab, .sess-tab, .tree-label,
   .agent-btn, .model-btn, .dd-chev, .model-picker-row,
   .file-changes-wrap, .file-changes-more svg { transition: none !important; }
